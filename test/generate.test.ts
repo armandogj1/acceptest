@@ -1,17 +1,25 @@
 import { expect, test } from "bun:test";
 import { generate } from "../src/generate.ts";
+import type { PhraseError } from "../src/phrase.ts";
+import { planTests } from "../src/plan.ts";
+import type { Result } from "../src/result.ts";
 
 /** The test file for one scenario with this `expect`. */
-function write(phrase: string): string {
-  return generate({
+function write(phrase: string): Result<string, PhraseError> {
+  const plan = planTests({
     scenarios: {
       describe: "a",
       tests: [{ test: "b", when: ["it starts"], expect: [phrase] }],
     },
+  });
+  if (!plan.ok) return plan;
+  const code = generate({
+    plan: plan.value,
     runner: "bun",
     source: "a.scenarios.yaml",
     steps: "./a.steps.ts",
   });
+  return { ok: true, value: code };
 }
 
 test.each([
@@ -37,7 +45,8 @@ test.each([
     'everyPageIncludes(ctx, "Home")).toStrictEqual([])',
   ],
 ])("%s", (phrase, expected) => {
-  const code = write(phrase);
+  const written = write(phrase);
+  const code = written.ok ? written.value : written.error.message;
   expect(code).toContain(`expect(await ${expected};`);
   // The function it imports is the one that the test calls.
   expect(code).toContain(`  ${expected.split("(")[0]},\n`);
@@ -81,5 +90,6 @@ test.each([
     'the text includes ""',
   ].map((phrase) => ({ phrase, reason: "one value at the end" })),
 ])("$phrase is refused", ({ phrase, reason }) => {
-  expect(() => write(phrase)).toThrow(reason);
+  const written = write(phrase);
+  expect(written.ok ? null : written.error.message).toContain(reason);
 });

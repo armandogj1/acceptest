@@ -115,6 +115,13 @@ describe.each(["node", process.execPath])("on %s", (runtime) => {
     expect(stderr).toContain("gone.scenarios.yaml is gone");
   });
 
+  test("a folder that doesn't exist is named", () => {
+    const { exitCode, stderr } = run("no-such-folder", "--runner", "bun");
+    expect(exitCode).toBe(1);
+    expect(stderr).toContain("no-such-folder");
+    expect(stderr.trim().split("\n")).toHaveLength(1);
+  });
+
   test.each([
     { args: [], reason: "--runner needs one of: bun, vitest, jest" },
     { args: ["--runner", "mocha"], reason: "--runner needs one of" },

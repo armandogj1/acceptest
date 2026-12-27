@@ -1,6 +1,13 @@
-/** One phrase, or several that run in order. */
+import type { Result } from "./result.ts";
+
+/** `when` and `expect` hold one phrase, or several that run in order. */
 export type Test = { test: string; when: string[]; expect: string[] };
 export type Scenarios = { describe: string; tests: Test[] };
+
+/** The file isn't written in the layout that scenario files use. */
+export class LayoutError extends Error {
+  readonly type = "layout";
+}
 
 type Line = { number: number; text: string };
 
@@ -9,8 +16,11 @@ type Line = { number: number; text: string };
  * needed. Whatever it accepts, a YAML parser reads the same way. Anything that
  * YAML would read differently from how it looks is refused.
  */
-export function readScenarios(source: string): Scenarios {
-  const lines = source
+export function readScenarios(input: {
+  source: string;
+}): Result<Scenarios, LayoutError> {
+  // The take functions remove lines from the end, so the first line is last.
+  const lines = input.source
     .split("\n")
     .map((text, index) => ({
       number: index + 1,
@@ -19,57 +29,81 @@ export function readScenarios(source: string): Scenarios {
     .filter(({ text }) => text !== "" && !/^\s*#/.test(text))
     .reverse();
   const describe = takeText({ lines, prefix: "describe: " });
-  takeExactly({ lines, text: "tests:" });
+  if (!describe.ok) return describe;
+  const list = takeLine({ lines, prefix: "tests:", wanted: "tests:" });
+  if (!list.ok) return list;
+  if (list.value.text !== "tests:")
+    return refuse(unexpected({ line: list.value, wanted: "tests:" }));
   const tests: Test[] = [];
   do {
-    tests.push({
-      test: takeText({ lines, prefix: "  - test: " }),
-      when: takePhrases({ lines, key: "when" }),
-      expect: takePhrases({ lines, key: "expect" }),
-    });
+    const test = takeText({ lines, prefix: "  - test: " });
+    if (!test.ok) return test;
+    if (tests.some((other) => other.test === test.value))
+      return refuse(`two tests named "${test.value}"`);
+    const when = takePhrases({ lines, key: "when" });
+    if (!when.ok) return when;
+    const expect = takePhrases({ lines, key: "expect" });
+    if (!expect.ok) return expect;
+    tests.push({ test: test.value, when: when.value, expect: expect.value });
   } while (lines.length > 0);
-  const names = tests.map(({ test }) => test);
-  const repeated = names.find((name, index) => names.indexOf(name) !== index);
-  if (repeated !== undefined) throw new Error(`two tests named "${repeated}"`);
-  return { describe, tests };
+  return { ok: true, value: { describe: describe.value, tests } };
 }
 
-/** `lines` is in reverse, so that taking the next one is a `pop`. */
-function takePhrases(input: { lines: Line[]; key: string }): string[] {
+function takePhrases(input: {
+  lines: Line[];
+  key: string;
+}): Result<string[], LayoutError> {
   const { lines, key } = input;
-  if (lines.at(-1)?.text !== `    ${key}:`)
-    return [takeText({ lines, prefix: `    ${key}: ` })];
+  if (lines.at(-1)?.text !== `    ${key}:`) {
+    const phrase = takeText({ lines, prefix: `    ${key}: ` });
+    return phrase.ok ? { ok: true, value: [phrase.value] } : phrase;
+  }
   lines.pop();
   const prefix = "      - ";
-  const phrases = [takeText({ lines, prefix })];
-  while (lines.at(-1)?.text.startsWith(prefix))
-    phrases.push(takeText({ lines, prefix }));
-  return phrases;
+  const phrases: string[] = [];
+  do {
+    const phrase = takeText({ lines, prefix });
+    if (!phrase.ok) return phrase;
+    phrases.push(phrase.value);
+  } while (lines.at(-1)?.text.startsWith(prefix));
+  return { ok: true, value: phrases };
 }
 
-function takeText(input: { lines: Line[]; prefix: string }): string {
+function takeText(input: {
+  lines: Line[];
+  prefix: string;
+}): Result<string, LayoutError> {
   const { lines, prefix } = input;
-  const line = lines.pop();
-  if (!line?.text.startsWith(prefix))
-    throw unexpected({ line, wanted: `${prefix}…` });
-  const text = line.text.slice(prefix.length);
+  const line = takeLine({ lines, prefix, wanted: `${prefix}…` });
+  if (!line.ok) return line;
+  const text = line.value.text.slice(prefix.length);
   const problem = findYamlProblem(text);
-  if (problem !== null) throw new Error(`line ${line.number}: ${problem}`);
-  return text;
+  if (problem !== null) return refuse(`line ${line.value.number}: ${problem}`);
+  return { ok: true, value: text };
 }
 
-function takeExactly(input: { lines: Line[]; text: string }): void {
-  const line = input.lines.pop();
-  if (line?.text !== input.text) throw unexpected({ line, wanted: input.text });
+function takeLine(input: {
+  lines: Line[];
+  prefix: string;
+  /** How to show the line that should be here. */
+  wanted: string;
+}): Result<Line, LayoutError> {
+  const { lines, prefix, wanted } = input;
+  const line = lines.pop();
+  if (line === undefined)
+    return refuse(`the file ends where "${wanted}" should come next`);
+  if (!line.text.startsWith(prefix))
+    return refuse(unexpected({ line, wanted }));
+  return { ok: true, value: line };
 }
 
-function unexpected(input: { line: Line | undefined; wanted: string }): Error {
+function unexpected(input: { line: Line; wanted: string }): string {
   const { line, wanted } = input;
-  return new Error(
-    line === undefined
-      ? `the file ends where "${wanted}" should come next`
-      : `line ${line.number} should be "${wanted}", with the same spaces in front, but is "${line.text}"`,
-  );
+  return `line ${line.number} should be "${wanted}", with the same spaces in front, but is "${line.text}"`;
+}
+
+function refuse(message: string): { ok: false; error: LayoutError } {
+  return { ok: false, error: new LayoutError(message) };
 }
 
 /** Says why YAML would not read `text` as exactly this text. */

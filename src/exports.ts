@@ -1,11 +1,26 @@
+import type { Result } from "./result.ts";
+
+/** What a steps file exports can't be seen by reading that file alone. */
+export class HiddenExportsError extends Error {
+  readonly type = "hidden_exports";
+}
+
 /**
  * Lists what a steps file exports, without running it. It looks for `export` at
  * the start of a line, which is where formatters put it, so that no TypeScript
  * parser is needed. Types are left out, because no phrase can call them.
  */
-export function findExports(code: string): string[] {
+export function findExports(input: {
+  code: string;
+}): Result<string[], HiddenExportsError> {
+  const { code } = input;
   if (/^export\s*\*/m.test(code))
-    throw new Error("write out the names instead of using `export *`");
+    return {
+      ok: false,
+      error: new HiddenExportsError(
+        "write out the names instead of using `export *`",
+      ),
+    };
   const declared = code.matchAll(
     /^export\s+(?:async\s+)?(?:function\s*\*?|const|let|var|class)\s+([\p{L}\p{N}_$]+)/gmu,
   );
@@ -14,5 +29,6 @@ export function findExports(code: string): string[] {
     .map((name) => name.trim())
     .filter((name) => name !== "" && !name.startsWith("type "))
     .map((name) => name.replace(/^.*\sas\s+/s, ""));
-  return [...[...declared].map(([, name = ""]) => name), ...listed];
+  const names = [...[...declared].map(([, name = ""]) => name), ...listed];
+  return { ok: true, value: names };
 }

@@ -18,19 +18,15 @@ function helper() {}
 // export function commentedOut() {}
   export function indented() {}
 `;
-  expect(findExports(code)).toEqual([
-    "plain",
-    "later",
-    "arrow",
-    "first",
-    "outer",
-    "second",
-    "third",
-  ]);
+  expect(findExports({ code })).toEqual({
+    ok: true,
+    value: ["plain", "later", "arrow", "first", "outer", "second", "third"],
+  });
 });
 
 test("`export *` is refused, because its names can't be seen", () => {
-  expect(() => findExports('export * from "./shared.ts";')).toThrow(
+  const found = findExports({ code: 'export * from "./shared.ts";' });
+  expect(found.ok ? null : found.error.message).toContain(
     "write out the names",
   );
 });

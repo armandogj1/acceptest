@@ -63,7 +63,7 @@ try {
 
     const inbox = join(example, "inbox.ts");
     const code = await readFile(inbox, "utf8");
-    const broken = code.replace("if (this.isOpen) ", "");
+    const broken = code.replace("if (this.#isOpen) ", "");
     if (broken === code) throw new Error("the example could not be broken");
     await writeFile(inbox, broken);
     const { success, output } = run({ command: test, cwd: project });

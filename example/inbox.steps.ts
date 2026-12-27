@@ -14,7 +14,8 @@ export function messagesArriveFrom(
   count: number,
   sender: string,
 ): void {
-  for (let index = 0; index < count; index += 1) ctx.inbox.receive(sender);
+  for (let index = 0; index < count; index += 1)
+    ctx.inbox.receive({ from: sender });
 }
 
 export function aPersonReadsEverything(ctx: Context): void {
