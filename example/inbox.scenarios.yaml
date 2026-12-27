@@ -1,0 +1,25 @@
+describe: inbox
+tests:
+  - test: a person sees who wrote
+    when:
+      - 2 messages arrive from "Ada"
+      - 3 messages arrive from "Grace"
+    expect:
+      - the inbox shows 5 messages
+      - the senders include "Grace"
+      - the last sender is "Grace"
+
+  - test: reading everything leaves nothing unread
+    when:
+      - 2 messages arrive from "Ada"
+      - a person reads everything
+    expect: every message is read
+
+  # A closed inbox stays the way it was.
+  - test: a closed inbox takes no more messages
+    when:
+      - a person closes the inbox
+      - 2 messages arrive from "Ada"
+    expect:
+      - the inbox is closed
+      - the inbox shows 0 messages
