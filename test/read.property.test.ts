@@ -20,7 +20,7 @@ const text = fc
           ...["true", "No", "on", "off", "yes", "null", "12", "-3", "1.5"],
           ...[".5", "0x1f", "0o17", "1_000", "1e3", "12:30", "2026-12-27"],
           ...[".inf", "<<", ": ", " #", "---", "..."],
-          ...["\u00a0", "\u0085", "\u2028", "\u0007", "\ufeff"],
+          ...["\u00a0", "\u0085", "\u2028", "\r", "\u0007", "\ufeff"],
         ),
       },
       { weight: 1, arbitrary: fc.string({ unit: "binary", maxLength: 3 }) },
@@ -45,8 +45,8 @@ const scenarios = fc.record({
 
 test("whatever it accepts, YAML parsers read the same way", async () => {
   await fc.assert(
-    fc.property(text, (expected) => {
-      const source = `describe: a\ntests:\n  - test: b\n    when: it starts\n    expect: ${expected}\n`;
+    fc.property(text, text, (expected, comment) => {
+      const source = `describe: a\ntests:\n  - test: b\n    when: it starts\n    # ${comment}\n    expect: ${expected}\n`;
       const ours = readScenarios({ source });
       if (!ours.ok) return;
       const [first] = ours.value.tests;

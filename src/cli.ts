@@ -12,7 +12,9 @@ async function run(input: {
     console.error(processed.error.message);
     return false;
   }
-  const { count, problems } = processed.value;
+  const { count, problems, linkedFolders } = processed.value;
+  for (const folder of linkedFolders)
+    console.error(`${folder}: skipped, because it is a link to another folder`);
   for (const problem of problems) console.error(problem);
   if (count === 0) console.error(`no *.scenarios.yaml in ${input.folder}`);
   if (count === 0 || problems.length > 0) return false;

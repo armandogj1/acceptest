@@ -5,41 +5,74 @@ export class PhraseError extends Error {
   readonly type = "phrase";
 }
 
-/** Words that turn "includes" into its opposite. */
+/** Words that turn the expected answer into its opposite. */
 const NEGATIVE =
-  /\b(?:no|not|none|never|neither|nor|nothing|nobody|cannot|(?:do|does|did|is|are|was|were|has|have|had|ca|wo|could|should|would|must)n['’]?t)\b/i;
+  /\b(?:no|not|none|never|neither|nor|nothing|nobody|cannot|without|hardly|rarely|fail(?:s|ed)? to|(?:do|does|did|is|are|was|were|has|have|had|ca|wo|could|should|would|must)n['’]?t)\b/i;
+/** Verbs that do the same to the value that follows them. */
+const NEGATIVE_BEFORE_VALUE =
+  /\b(?:differs?|different|lacks?|lacking|excludes?|excluding|omits?|omitting|miss(?:es)?|missing|except|unlike|but)(?: (?:from|for|the|a|an))* (?:""|0)$/i;
+/** Words that allow more answers than the one that is written. */
+const RANGE =
+  /\b(?:than|between|or|at (?:least|most)|up to)\b|\b(?:over|under|above|below|beyond|within|about|around|approximately|roughly|nearly|almost|before|after|until|exceeds?|exceeding)(?: (?:the|a|an))* 0(?: [^0"]*)?$/i;
 /** Words that ask about several things, where "includes" looks at one. */
 const QUANTIFIER =
   /\b(?:all|each|every|any|some|both|either|most|many|few|several|only)\b/i;
 
+/** Letters and digits, with a letter first. May be joined, as in "sign-in" or "page's". */
+const WORD = /^\p{L}[\p{L}\p{M}0-9]*(?:['’-][\p{L}\p{M}0-9]+)*['’]?$/u;
+/** A word such as "2nd". */
+const NUMBERED_WORD = /^\d+-?\p{L}[\p{L}\p{M}]*(?:['’-][\p{L}\p{M}]+)*['’]?$/u;
+
 /** A phrase as a function call: "the banner shows 3 messages" is theBannerShowsMessages and 3. */
-export type Call = { name: string; values: string[] };
+export type Call = {
+  name: string;
+  /** The arguments, written as code. */
+  values: string[];
+  /** The phrase without its values. Two phrases that share a name have to share this. */
+  wording: string;
+};
 /** A call in `expect`, with the matcher that checks what it returns. */
 export type Expectation = Call & { matcher: string };
 
-/** Numbers and "quoted text" are values. All other words make up the name. */
+/**
+ * Numbers and "quoted text" are values. All other words make up the name.
+ * Anything that would be dropped or changed on the way is refused.
+ */
 export function toCall(input: { phrase: string }): Result<Call, PhraseError> {
   const { phrase } = input;
+  const words: string[] = [];
   const values: string[] = [];
-  const rest = phrase.replace(
-    /"([^"]*)"|(?<![\p{L}\p{N}.-])-?\d+(?:\.\d+)?(?![\p{L}\p{N}.])/gu,
-    (match, text: string | undefined) => {
-      values.push(JSON.stringify(text ?? Number(match)));
-      return " ";
-    },
-  );
-  const words = rest.replace(/['’]/g, "").match(/[\p{L}\p{N}]+/gu) ?? [];
-  if (words.length < 2 || !/^\p{L}/u.test(rest.trim())) {
-    return refuse(`"${phrase}" needs at least two words, a word first`);
+  for (const [piece] of phrase.matchAll(/"[^"]*"|[^\s"]+|"/g)) {
+    if (piece.length > 1 && piece.startsWith('"')) {
+      values.push(JSON.stringify(piece.slice(1, -1)));
+      continue;
+    }
+    const text = piece.replace(/,$/, "").normalize("NFC");
+    if (text === "") continue;
+    const number = Number(text);
+    if (String(number) === text && Number.isFinite(number)) values.push(text);
+    else if (WORD.test(text)) words.push(text);
+    // "1e3" and "0x1f" look like words, but someone may mean the number.
+    else if (NUMBERED_WORD.test(text) && Number.isNaN(number)) words.push(text);
+    else
+      return refuse(
+        `"${phrase}" has ${piece}, which is neither a word nor a plain number such as 1000 or 1.5. Spell it out, or put it in "quotes" to use it as text`,
+      );
   }
+  const [first, second] = words;
+  if (first === undefined || second === undefined || !WORD.test(first))
+    return refuse(`"${phrase}" needs at least two words, a word first`);
   const name = words
+    .map((word) => word.replace(/['’]/g, ""))
+    .flatMap((word) => word.split("-"))
     .map((word, index) =>
       index === 0
         ? word.toLowerCase()
         : word.charAt(0).toUpperCase() + word.slice(1),
     )
     .join("");
-  return { ok: true, value: { name, values } };
+  const wording = words.join(" ").replaceAll("’", "'").toLowerCase();
+  return { ok: true, value: { name, values, wording } };
 }
 
 /**
@@ -53,17 +86,44 @@ export function toExpectation(input: {
   const { phrase } = input;
   const call = toCall({ phrase });
   if (!call.ok) return call;
-  const { name, values } = call.value;
+  const { values } = call.value;
   if (/^every\s/i.test(phrase))
-    return { ok: true, value: { name, values, matcher: "toStrictEqual([])" } };
-  const words = phrase.replace(/"[^"]*"/g, '""');
-  if (values.length > 0 && /\b(?:include|contain)s?\b/i.test(words)) {
-    const inclusion = toInclusion({ phrase, words });
+    return { ok: true, value: { ...call.value, matcher: "toStrictEqual([])" } };
+  const expected = values.at(-1);
+  if (expected === undefined)
+    return { ok: true, value: { ...call.value, matcher: "toBe(true)" } };
+
+  const shape = toShape(phrase);
+  if (NEGATIVE.test(shape) || NEGATIVE_BEFORE_VALUE.test(shape))
+    return refuse(
+      `"${phrase}" can't be checked, because the test would look for the value itself. Say what is there instead, or leave out the value`,
+    );
+  if (RANGE.test(shape))
+    return refuse(
+      `"${phrase}" can't be checked, because the test would accept only that exact value. Say the exact value, or leave it out, as in: the total is above the limit`,
+    );
+  if (/\b(?:include|contain)s?\b/i.test(shape)) {
+    const inclusion = toInclusion({ phrase, shape, expected });
     if (!inclusion.ok) return inclusion;
     if (inclusion.value !== null) return { ok: true, value: inclusion.value };
   }
-  const matcher = `toBe(${values.at(-1) ?? "true"})`;
-  return { ok: true, value: { name, values: values.slice(0, -1), matcher } };
+  return {
+    ok: true,
+    value: {
+      ...call.value,
+      values: values.slice(0, -1),
+      matcher: `toBe(${expected})`,
+    },
+  };
+}
+
+/** Writes every quoted text as "" and every number as 0, to look at the words. */
+function toShape(phrase: string): string {
+  return phrase
+    .replace(/"[^"]*"/g, '""')
+    .split(/\s+/)
+    .map((piece) => piece.replace(/^-?\d+(?:\.\d+)?,?$/, "0"))
+    .join(" ");
 }
 
 /**
@@ -72,28 +132,26 @@ export function toExpectation(input: {
  */
 function toInclusion(input: {
   phrase: string;
-  /** The phrase without the text in quotes. */
-  words: string;
+  shape: string;
+  /** The last value, written as code. */
+  expected: string;
 }): Result<Expectation | null, PhraseError> {
-  const { phrase, words } = input;
-  if (NEGATIVE.test(words))
-    return refuse(`"${phrase}" can't be checked. Say what is there instead`);
-  if (QUANTIFIER.test(words))
+  const { phrase, shape, expected } = input;
+  if (QUANTIFIER.test(shape))
     return refuse(
       `"${phrase}" is unclear. Start with "every", as in: every page includes "Home"`,
     );
-  if (/\b(?:include|contain)s?\s+-?\d+(?:\.\d+)?\s+\p{L}[^"\d]*$/iu.test(words))
+  if (/\b(?:include|contain)s? 0 [^"0]*$/i.test(shape))
     return { ok: true, value: null };
-  const [, subject, value] =
-    /^(.+?)\s+includes?\s+("[^"]+"|-?\d+(?:\.\d+)?)$/iu.exec(phrase) ?? [];
-  if (subject === undefined || value === undefined)
+  const [, subject] =
+    /^(.+?)\s+includes?\s+(?:"[^"]+"|-?[\d.]+)$/i.exec(phrase) ?? [];
+  if (subject === undefined)
     return refuse(
       `"${phrase}" needs "includes" and then one value at the end, as in: the list includes "Home"`,
     );
-  const expected = value.startsWith('"') ? value.slice(1, -1) : Number(value);
   const call = toCall({ phrase: subject });
   if (!call.ok) return call;
-  const matcher = `toContain(${JSON.stringify(expected)})`;
+  const matcher = `toContain(${expected})`;
   return { ok: true, value: { ...call.value, matcher } };
 }
 

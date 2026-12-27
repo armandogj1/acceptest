@@ -19,14 +19,19 @@ type Line = { number: number; text: string };
 export function readScenarios(input: {
   source: string;
 }): Result<Scenarios, LayoutError> {
+  const all = input.source.split(/\r?\n/).map((text, index) => ({
+    number: index + 1,
+    text: text.replace(/[ \t]+$/, ""),
+  }));
+  // Some of these end a line in YAML, so they could hide a phrase in a comment.
+  const hidden = all.find(({ text }) =>
+    /(?!\t)[\p{Cc}\p{Zl}\p{Zp}\ufeff]/u.test(text),
+  );
+  if (hidden !== undefined)
+    return refuse(`line ${hidden.number} has an invisible control character`);
   // The take functions remove lines from the end, so the first line is last.
-  const lines = input.source
-    .split("\n")
-    .map((text, index) => ({
-      number: index + 1,
-      text: text.replace(/[ \t\r]+$/, ""),
-    }))
-    .filter(({ text }) => text !== "" && !/^\s*#/.test(text))
+  const lines = all
+    .filter(({ text }) => text !== "" && !/^[ \t]*#/.test(text))
     .reverse();
   const describe = takeText({ lines, prefix: "describe: " });
   if (!describe.ok) return describe;
@@ -115,8 +120,6 @@ function findYamlProblem(text: string): string | null {
     return 'text can\'t contain ":" before a space or at the end, because it means something in YAML';
   if (/\s#/.test(text))
     return 'text can\'t contain "#" after a space, because YAML drops what follows';
-  if (/(?!\t)[\p{Cc}\p{Zl}\p{Zp}\ufeff]/u.test(text))
-    return "there is an invisible control character in the text";
   if (
     /^(?:true|false|yes|no|on|off|y|n|null|~|=|<<|[-+]?\.(?:inf|nan))$/i.test(
       text,

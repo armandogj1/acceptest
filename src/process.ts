@@ -8,6 +8,7 @@ import { readScenarios, type LayoutError } from "./read.ts";
 import type { Result } from "./result.ts";
 
 const YAML_SUFFIX = ".scenarios.yaml";
+const SHORT_YAML_SUFFIX = ".scenarios.yml";
 const TEST_SUFFIX = ".scenarios.test.ts";
 
 export type Options = {
@@ -18,22 +19,36 @@ export type Options = {
   isCheck: boolean;
 };
 
-/** Handles every scenario file in a folder. Problems name the file they are in. */
+export type Report = {
+  /** How many scenario files there are. */
+  count: number;
+  /** What to fix, each with the file it is in. */
+  problems: string[];
+  /** Folders that were left out, because they are links. */
+  linkedFolders: string[];
+};
+
+/** Handles every scenario file in a folder. */
 export async function processFolder(input: {
   folder: string;
   options: Options;
-}): Promise<Result<{ count: number; problems: string[] }, DiskError>> {
+}): Promise<Result<Report, DiskError>> {
   const { folder, options } = input;
-  const files = await listFiles({ folder });
-  if (!files.ok) return files;
-  const yamlPaths = files.value.filter((path) => path.endsWith(YAML_SUFFIX));
+  const listed = await listFiles({ folder });
+  if (!listed.ok) return listed;
+  const { files, linkedFolders } = listed.value;
+  const yamlPaths = files.filter((path) => path.endsWith(YAML_SUFFIX));
   const problems: string[] = [];
   for (const path of yamlPaths) {
     const found = await processFile({ path, options });
     const messages = found.ok ? found.value : [found.error.message];
     problems.push(...messages.map((message) => `${path}: ${message}`));
   }
-  for (const path of files.value) {
+  for (const path of files) {
+    if (path.endsWith(SHORT_YAML_SUFFIX))
+      problems.push(
+        `${path}: rename this file so that it ends in ${YAML_SUFFIX}`,
+      );
     if (!path.endsWith(TEST_SUFFIX)) continue;
     const source = path.slice(0, -TEST_SUFFIX.length) + YAML_SUFFIX;
     if (!yamlPaths.includes(source))
@@ -41,7 +56,10 @@ export async function processFolder(input: {
         `${path}: ${basename(source)} is gone, so delete this file`,
       );
   }
-  return { ok: true, value: { count: yamlPaths.length, problems } };
+  return {
+    ok: true,
+    value: { count: yamlPaths.length, problems, linkedFolders },
+  };
 }
 
 /**

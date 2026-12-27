@@ -1,4 +1,4 @@
-import { readdir, readFile, writeFile } from "node:fs/promises";
+import { readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Result } from "./result.ts";
 
@@ -7,12 +7,16 @@ export class DiskError extends Error {
   readonly type = "disk";
 }
 
-/** Lists the files in a folder and the folders within it, sorted by path. */
+/**
+ * Lists the files in a folder and the folders within it, sorted by path. Links
+ * to other folders aren't followed, because they can lead anywhere.
+ */
 export async function listFiles(input: {
   folder: string;
-}): Promise<Result<string[], DiskError>> {
+}): Promise<Result<{ files: string[]; linkedFolders: string[] }, DiskError>> {
   const folders = [input.folder];
   const files: string[] = [];
+  const linkedFolders: string[] = [];
   for (let next = folders.pop(); next !== undefined; next = folders.pop()) {
     const folder = next;
     const entries = await attempt(() =>
@@ -21,13 +25,24 @@ export async function listFiles(input: {
     if (!entries.ok) return entries;
     for (const entry of entries.value) {
       const path = join(folder, entry.name);
-      if (!entry.isDirectory()) files.push(path);
       // Installed packages and hidden folders are someone else's.
-      else if (entry.name !== "node_modules" && !entry.name.startsWith("."))
-        folders.push(path);
+      if (entry.name === "node_modules" || entry.name.startsWith(".")) continue;
+      if (entry.isDirectory()) folders.push(path);
+      else if (entry.isSymbolicLink() && (await isFolder(path)))
+        linkedFolders.push(path);
+      else files.push(path);
     }
   }
-  return { ok: true, value: files.sort() };
+  return {
+    ok: true,
+    value: { files: files.sort(), linkedFolders: linkedFolders.sort() },
+  };
+}
+
+/** Follows links. One that leads nowhere is not a folder. */
+async function isFolder(path: string): Promise<boolean> {
+  const found = await attempt(() => stat(path));
+  return found.ok && found.value.isDirectory();
 }
 
 /** Gives null when there is no such file. */

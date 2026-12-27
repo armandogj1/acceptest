@@ -1,6 +1,13 @@
 // Runs the built command the way an installed package is run, on Node and Bun.
 import { beforeAll, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -113,6 +120,25 @@ describe.each(["node", process.execPath])("on %s", (runtime) => {
     expect(stderr).toContain("a.steps.ts needs start()");
     expect(stderr).toContain("itStops() in a.steps.ts is not used");
     expect(stderr).toContain("gone.scenarios.yaml is gone");
+  });
+
+  test("files and folders that it doesn't read are named", async () => {
+    await using elsewhere = await createFolder({ "b.scenarios.yaml": YAML });
+    await using folder = await createFolder({
+      "a.scenarios.yaml": YAML,
+      "a.steps.ts": STEPS,
+    });
+    await symlink(elsewhere.path, join(folder.path, "linked"));
+    await symlink("nowhere", join(folder.path, "broken"));
+    const linked = run(folder.path, "--runner", "bun");
+    expect(linked.exitCode).toBe(0);
+    expect(linked.stderr).toBe(
+      `${join(folder.path, "linked")}: skipped, because it is a link to another folder\n`,
+    );
+    await writeFile(join(folder.path, "c.scenarios.yml"), YAML);
+    const short = run(folder.path, "--runner", "bun");
+    expect(short.exitCode).toBe(1);
+    expect(short.stderr).toContain("c.scenarios.yml: rename this file");
   });
 
   test("a folder that doesn't exist is named", () => {

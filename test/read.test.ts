@@ -7,7 +7,7 @@ function write(text: string): string {
 
 test("one phrase, several phrases, comments and empty lines are read", () => {
   const source = `# About this file
-describe: hop can't save its state
+describe: a shop can't save an order
 
 tests:
   - test: first
@@ -23,7 +23,7 @@ tests:
     expect: it is gone
 `;
   const expected = {
-    describe: "hop can't save its state",
+    describe: "a shop can't save an order",
     tests: [
       {
         test: "first",
@@ -55,6 +55,11 @@ test.each([
   [write('"Home" is the title'), "line 5: text can't start with \""],
   [write("  it is gone"), "line 5: there is an extra space"],
   [write("true"), "Add a word"],
+  // YAML ends the comment at these, and reads what follows as a phrase.
+  ...["\r", "\u0085", "\u2028"].map((end): [string, string] => [
+    write(`\n      - it is gone\n      # why${end}      - it is back`),
+    "line 7 has an invisible control character",
+  ]),
   [
     `${write("it is gone")}  - test: b\n    when: it starts\n    expect: it runs\n`,
     'two tests named "b"',
