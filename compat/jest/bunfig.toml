@@ -1,0 +1,10 @@
+[install]
+# `bun add` saves the exact version it chose, not a range.
+exact = true
+# Without this, Bun downloads packages that the code imports but the project
+# doesn't list, whenever there is no node_modules folder.
+auto = "disable"
+# Refuse versions published less than 7 days ago (in seconds).
+minimumReleaseAge = 604800
+# To let an urgent fix through, name its exact version:
+# minimumReleaseAgeExcludes = ["example@1.2.3"]

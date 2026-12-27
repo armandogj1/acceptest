@@ -1,0 +1,38 @@
+[lint.rules]
+# A forgotten promise hides its failure, and `void` doesn't excuse it.
+"@typescript-eslint/no-floating-promises" = ["error", { ignoreVoid = false }]
+"@typescript-eslint/no-misused-promises" = "error"
+# A new variant must be handled everywhere it can appear.
+"@typescript-eslint/switch-exhaustiveness-check" = "error"
+"@typescript-eslint/no-unused-vars" = "error"
+# Named functions with written return types keep contracts visible in a diff.
+"func-style" = ["error", "declaration"]
+"@typescript-eslint/explicit-module-boundary-types" = "error"
+# Files that import each other can't be understood or changed separately.
+"import/no-cycle" = "error"
+# These switch the type checker off.
+"@typescript-eslint/ban-ts-comment" = "error"
+"@typescript-eslint/no-explicit-any" = "error"
+"@typescript-eslint/no-unsafe-assignment" = "error"
+"@typescript-eslint/no-non-null-assertion" = "error"
+"@typescript-eslint/consistent-type-assertions" = [
+  "error",
+  { assertionStyle = "never" },
+]
+
+# Matchers such as `expect.stringMatching` return `any`.
+[[lint.overrides]]
+files = ["**/*.test.ts"]
+[lint.overrides.rules]
+"@typescript-eslint/no-unsafe-assignment" = "off"
+
+[install]
+# `bun add` saves the exact version it chose, not a range.
+exact = true
+# Without this, Bun downloads packages that the code imports but the project
+# doesn't list, whenever there is no node_modules folder.
+auto = "disable"
+# Refuse versions published less than 7 days ago (in seconds).
+minimumReleaseAge = 604800
+# To let an urgent fix through, name its exact version:
+# minimumReleaseAgeExcludes = ["example@1.2.3"]
