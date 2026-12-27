@@ -51,6 +51,38 @@ test.each([
     'every page differs from "Home"',
     'everyPageDiffersFrom(ctx, "Home")).toStrictEqual([])',
   ],
+  // Text that is followed by words says which thing is meant.
+  ['the link "Home" is gone', 'theLinkIsGone(ctx, "Home")).toBe(true)'],
+  [
+    'the "Save" button is not shown',
+    'theButtonIsNotShown(ctx, "Save")).toBe(true)',
+  ],
+  [
+    'in the menu "Main", the link is gone',
+    'inTheMenuTheLinkIsGone(ctx, "Main")).toBe(true)',
+  ],
+  [
+    'the link "Home" is gone after the 10th click',
+    'theLinkIsGoneAfterThe10thClick(ctx, "Home")).toBe(true)',
+  ],
+  ['the link "Home"is gone', 'theLinkIsGone(ctx, "Home")).toBe(true)'],
+  ['message "3" is gone', 'messageIsGone(ctx, "3")).toBe(true)'],
+  [
+    'the list with 3 items has a "Home" link',
+    'theListWithItemsHasALink(ctx, 3, "Home")).toBe(true)',
+  ],
+  [
+    'the list includes the "Home" link',
+    'theListIncludesTheLink(ctx, "Home")).toBe(true)',
+  ],
+  [
+    'the page "Home" includes a table',
+    'thePageIncludesATable(ctx, "Home")).toBe(true)',
+  ],
+  [
+    'the menu of "Home" shows 3 links',
+    'theMenuOfShowsLinks(ctx, "Home")).toBe(3)',
+  ],
   ["every link opens", "everyLinkOpens(ctx)).toStrictEqual([])"],
   [
     'every page includes "Home"',
@@ -76,7 +108,6 @@ test.each([
     'the list cannot include "Home"',
     'the list doesn\'t currently include "Home"',
     'the list does not yet include "Home"',
-    'the list doesn\'t include the "Home" link',
     "the list doesn't include 3 links",
     'the list includes no "Home"',
     'none of the pages include "Error"',
@@ -91,6 +122,10 @@ test.each([
     'the title is different from the "Home"',
     'the list lacks "Home"',
     'the list excludes "Home"',
+    'the page avoids "Home"',
+    'the title stops being "Home"',
+    'the title changed from "Home"',
+    'the title ain\'t "Home"',
     'the list fails to include "Home"',
   ].map((phrase) => ({ phrase, reason: "Say what is there instead" })),
   // These would accept only the value itself.
@@ -101,9 +136,15 @@ test.each([
     "the list has 3 or more links",
     "the total is between 3 and 5",
     "the total is above 3",
+    "the total is above 3 on the 10th day",
     "the page loads in under 2 seconds",
     "the total is about 3",
+    "the list has a maximum of 3 links",
   ].map((phrase) => ({ phrase, reason: "Say the exact value" })),
+  { phrase: "message 3 is gone", reason: "put it in quotes" },
+  { phrase: "message 3 is gone on the 10th day", reason: "put it in quotes" },
+  { phrase: "the change is minus 5", reason: "lose its sign" },
+  { phrase: "the change is negative 5 points", reason: "lose its sign" },
   // These would lose or change something on the way.
   ...[
     "the total is 1,000",
@@ -136,9 +177,7 @@ test.each([
   ...[
     'the list includes "A" and "B"',
     "the list includes 80 and 443",
-    'the list includes the "Home" link',
     'the list includes 3 links to "Home"',
-    'the page "Home" includes a table',
     'the list contains "Home"',
     'the text includes ""',
   ].map((phrase) => ({ phrase, reason: "one value at the end" })),

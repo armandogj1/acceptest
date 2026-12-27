@@ -52,6 +52,7 @@ Tests import `./inbox.steps.ts`. If your project imports with `.js` or without a
 - Numbers and "quoted text" are values. All other words make up the function's name.
 - Numbers are plain, such as `1000`, `-5` or `1.5`. Put anything else in quotes, as in `the clock shows "10:30"`. Symbols such as `#` or `>` are refused outside quotes, because a function's name can't hold them.
 - In `expect`, the last value is the expected answer. The function only returns what it sees.
+- Quoted text with words after it says which thing is meant. The function receives it and answers yes or no, so `the link "Home" is gone` becomes `expect(await theLinkIsGone(ctx, "Home")).toBe(true)`.
 - When `includes` comes just before the last value, the function returns the whole list or text, and the test looks for the value in it.
 - A phrase with a value is refused when it would test something else, such as `the title is not "Home"`, `the total is more than 3` or `all pages include "Home"`. The message says how to write it. Without a value, the function decides: `the total is above the limit` expects `true`.
 - A phrase that starts with `every` needs a function that returns the exceptions, such as the links that don't open. A failing test then names them. The function should throw when it finds nothing to check, because an empty list passes.
@@ -65,6 +66,7 @@ Files use the layout shown above: these keys, in this order, with these spaces i
 
 - "1 message arrives" and "2 messages arrive" are two different functions.
 - "Includes" with a value takes one value, at the end. For two, write two phrases.
+- A number is the expected answer even when it says which thing is meant, as in "message 3 disappears". Put it in quotes there: `message "3" disappears`. The command refuses only the clearest cases, such as "message 3 is gone".
 - The command knows common words that negate or compare, but not every one. Read an unusual phrase in the generated test before you trust it.
 - Links to other folders are skipped, with a note.
 - Files that end in `.scenarios.yml` are reported and not read.

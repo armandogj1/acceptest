@@ -7,13 +7,18 @@ export class PhraseError extends Error {
 
 /** Words that turn the expected answer into its opposite. */
 const NEGATIVE =
-  /\b(?:no|not|none|never|neither|nor|nothing|nobody|cannot|without|hardly|rarely|fail(?:s|ed)? to|(?:do|does|did|is|are|was|were|has|have|had|ca|wo|could|should|would|must)n['’]?t)\b/i;
+  /\b(?:no|not|none|never|neither|nor|nothing|nobody|cannot|without|hardly|rarely|fail(?:s|ed)? to|(?:do|does|did|is|are|was|were|has|have|had|ca|wo|could|should|would|must|ai|sha)n['’]?t)\b/i;
 /** Verbs that do the same to the value that follows them. */
 const NEGATIVE_BEFORE_VALUE =
-  /\b(?:differs?|different|lacks?|lacking|excludes?|excluding|omits?|omitting|miss(?:es)?|missing|except|unlike|but)(?: (?:from|for|the|a|an))* (?:""|0)$/i;
+  /\b(?:differs?|different|avoids?|stops being|changed from|lacks?|lacking|excludes?|excluding|omits?|omitting|miss(?:es)?|missing|except|unlike|but)(?: (?:from|for|the|a|an))* (?:""|0)$/i;
 /** Words that allow more answers than the one that is written. */
 const RANGE =
-  /\b(?:than|between|or|at (?:least|most)|up to)\b|\b(?:over|under|above|below|beyond|within|about|around|approximately|roughly|nearly|almost|before|after|until|exceeds?|exceeding)(?: (?:the|a|an))* 0(?: [^0"]*)?$/i;
+  /\b(?:than|between|or|at (?:least|most)|up to|(?:maximum|minimum) of)\b|\b(?:over|under|above|below|beyond|within|about|around|approximately|roughly|nearly|almost|before|after|until|exceeds?|exceeding)(?: (?:the|a|an))* 0(?: [^0"]*)?$/i;
+/** A sign written as a word, which the value would lose. */
+const SPELLED_SIGN = /\b(?:minus|negative) 0(?: [^0"]*)?$/i;
+/** A number that says which one, as in "message 3 is gone", and not how many. */
+const NUMBER_AS_NAME =
+  /(?:^| )0 (?:is|are|was|were|has|have|had|does|did|can|will)(?:n['’]?t)?(?: [^0"]*)?$/i;
 /** Words that ask about several things, where "includes" looks at one. */
 const QUANTIFIER =
   /\b(?:all|each|every|any|some|both|either|most|many|few|several|only)\b/i;
@@ -30,6 +35,11 @@ export type Call = {
   values: string[];
   /** The phrase without its values. Two phrases that share a name have to share this. */
   wording: string;
+  /**
+   * The phrase with "" for each text, 0 for each number and 9 for a digit
+   * within a word, to look at the words around the values.
+   */
+  shape: string;
 };
 /** A call in `expect`, with the matcher that checks what it returns. */
 export type Expectation = Call & { matcher: string };
@@ -42,19 +52,27 @@ export function toCall(input: { phrase: string }): Result<Call, PhraseError> {
   const { phrase } = input;
   const words: string[] = [];
   const values: string[] = [];
+  const shape: string[] = [];
   for (const [piece] of phrase.matchAll(/"[^"]*"|[^\s"]+|"/g)) {
     if (piece.length > 1 && piece.startsWith('"')) {
       values.push(JSON.stringify(piece.slice(1, -1)));
+      shape.push('""');
       continue;
     }
     const text = piece.replace(/,$/, "").normalize("NFC");
     if (text === "") continue;
     const number = Number(text);
-    if (String(number) === text && Number.isFinite(number)) values.push(text);
-    else if (WORD.test(text)) words.push(text);
-    // "1e3" and "0x1f" look like words, but someone may mean the number.
-    else if (NUMBERED_WORD.test(text) && Number.isNaN(number)) words.push(text);
-    else
+    if (String(number) === text && Number.isFinite(number)) {
+      values.push(text);
+      shape.push("0");
+    } else if (
+      WORD.test(text) ||
+      // "1e3" and "0x1f" look like words, but someone may mean the number.
+      (NUMBERED_WORD.test(text) && Number.isNaN(number))
+    ) {
+      words.push(text);
+      shape.push(text.replace(/\d/g, "9"));
+    } else
       return refuse(
         `"${phrase}" has ${piece}, which is neither a word nor a plain number such as 1000 or 1.5. Spell it out, or put it in "quotes" to use it as text`,
       );
@@ -72,11 +90,12 @@ export function toCall(input: { phrase: string }): Result<Call, PhraseError> {
     )
     .join("");
   const wording = words.join(" ").replaceAll("’", "'").toLowerCase();
-  return { ok: true, value: { name, values, wording } };
+  return { ok: true, value: { name, values, wording, shape: shape.join(" ") } };
 }
 
 /**
- * The last value is the expected answer, and without a value that is `true`.
+ * The expected answer is the last value, if that is a number or the end of the
+ * phrase. Otherwise it is `true`, as in: the link "Home" is gone.
  * Two wordings differ: `every …` expects a list of exceptions that is empty, and
  * `… includes "text"` looks for the value in what the function returns.
  */
@@ -86,14 +105,20 @@ export function toExpectation(input: {
   const { phrase } = input;
   const call = toCall({ phrase });
   if (!call.ok) return call;
-  const { values } = call.value;
-  if (/^every\s/i.test(phrase))
+  const { values, shape } = call.value;
+  if (/^every /i.test(shape))
     return { ok: true, value: { ...call.value, matcher: "toStrictEqual([])" } };
   const expected = values.at(-1);
-  if (expected === undefined)
+  // Text that is followed by words says which thing is meant.
+  if (expected === undefined || /"" [^0"]+$/.test(shape))
     return { ok: true, value: { ...call.value, matcher: "toBe(true)" } };
 
-  const shape = toShape(phrase);
+  if (NUMBER_AS_NAME.test(shape))
+    return refuse(
+      `"${phrase}" is unclear, because a number is the expected answer. If it says which one is meant, put it in quotes, as in: message "3" is gone`,
+    );
+  if (SPELLED_SIGN.test(shape))
+    return refuse(`"${phrase}" would lose its sign. Write it as in: -5`);
   if (NEGATIVE.test(shape) || NEGATIVE_BEFORE_VALUE.test(shape))
     return refuse(
       `"${phrase}" can't be checked, because the test would look for the value itself. Say what is there instead, or leave out the value`,
@@ -115,15 +140,6 @@ export function toExpectation(input: {
       matcher: `toBe(${expected})`,
     },
   };
-}
-
-/** Writes every quoted text as "" and every number as 0, to look at the words. */
-function toShape(phrase: string): string {
-  return phrase
-    .replace(/"[^"]*"/g, '""')
-    .split(/\s+/)
-    .map((piece) => piece.replace(/^-?\d+(?:\.\d+)?,?$/, "0"))
-    .join(" ");
 }
 
 /**
