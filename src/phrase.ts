@@ -7,13 +7,18 @@ export class PhraseError extends Error {
 
 /** Words that turn the expected answer into its opposite. */
 const NEGATIVE =
-  /\b(?:no|not|none|never|neither|nor|nothing|nobody|cannot|without|hardly|rarely|fail(?:s|ed)? to|(?:do|does|did|is|are|was|were|has|have|had|ca|wo|could|should|would|must)n['’]?t)\b/i;
+  /\b(?:no|not|none|never|neither|nor|nothing|nobody|cannot|without|hardly|rarely|fail(?:s|ed)? to|(?:do|does|did|is|are|was|were|has|have|had|ca|wo|could|should|would|must|ai|sha)n['’]?t)\b/i;
 /** Verbs that do the same to the value that follows them. */
 const NEGATIVE_BEFORE_VALUE =
-  /\b(?:differs?|different|lacks?|lacking|excludes?|excluding|omits?|omitting|miss(?:es)?|missing|except|unlike|but)(?: (?:from|for|the|a|an))* (?:""|0)$/i;
+  /\b(?:differs?|different|avoids?|stops being|changed from|lacks?|lacking|excludes?|excluding|omits?|omitting|miss(?:es)?|missing|except|unlike|but)(?: (?:from|for|the|a|an))* (?:""|0)$/i;
 /** Words that allow more answers than the one that is written. */
 const RANGE =
-  /\b(?:than|between|or|at (?:least|most)|up to)\b|\b(?:over|under|above|below|beyond|within|about|around|approximately|roughly|nearly|almost|before|after|until|exceeds?|exceeding)(?: (?:the|a|an))* 0(?: [^0"]*)?$/i;
+  /\b(?:than|between|or|at (?:least|most)|up to|(?:maximum|minimum) of)\b|\b(?:over|under|above|below|beyond|within|about|around|approximately|roughly|nearly|almost|before|after|until|exceeds?|exceeding)(?: (?:the|a|an))* 0(?: [^0"]*)?$/i;
+/** A sign written as a word, which the value would lose. */
+const SPELLED_SIGN = /\b(?:minus|negative) 0(?: [^0"]*)?$/i;
+/** A number that says which one, as in "message 3 is gone", and not how many. */
+const NUMBER_AS_NAME =
+  /(?:^| )0 (?:is|are|was|were|has|have|had|does|did|can|will)(?:n['’]?t)?(?: [^0"]*)?$/i;
 /** Words that ask about several things, where "includes" looks at one. */
 const QUANTIFIER =
   /\b(?:all|each|every|any|some|both|either|most|many|few|several|only)\b/i;
@@ -76,7 +81,8 @@ export function toCall(input: { phrase: string }): Result<Call, PhraseError> {
 }
 
 /**
- * The last value is the expected answer, and without a value that is `true`.
+ * The expected answer is the last value, if that is a number or the end of the
+ * phrase. Otherwise it is `true`, as in: the link "Home" is gone.
  * Two wordings differ: `every …` expects a list of exceptions that is empty, and
  * `… includes "text"` looks for the value in what the function returns.
  */
@@ -89,11 +95,18 @@ export function toExpectation(input: {
   const { values } = call.value;
   if (/^every\s/i.test(phrase))
     return { ok: true, value: { ...call.value, matcher: "toStrictEqual([])" } };
+  const shape = toShape(phrase);
   const expected = values.at(-1);
-  if (expected === undefined)
+  // Text that is followed by words says which thing is meant.
+  if (expected === undefined || /"" [^0"]+$/.test(shape))
     return { ok: true, value: { ...call.value, matcher: "toBe(true)" } };
 
-  const shape = toShape(phrase);
+  if (NUMBER_AS_NAME.test(shape))
+    return refuse(
+      `"${phrase}" is unclear, because a number is the expected answer. If it says which one is meant, put it in quotes, as in: message "3" is gone`,
+    );
+  if (SPELLED_SIGN.test(shape))
+    return refuse(`"${phrase}" would lose its sign. Write it as in: -5`);
   if (NEGATIVE.test(shape) || NEGATIVE_BEFORE_VALUE.test(shape))
     return refuse(
       `"${phrase}" can't be checked, because the test would look for the value itself. Say what is there instead, or leave out the value`,
