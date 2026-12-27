@@ -66,6 +66,7 @@ Files use the layout shown above: these keys, in this order, with these spaces i
 
 - "1 message arrives" and "2 messages arrive" are two different functions.
 - "Includes" with a value takes one value, at the end. For two, write two phrases.
+- A number is the expected answer even when it says which thing is meant, as in "message 3 disappears". Put it in quotes there: `message "3" disappears`. The command refuses only the clearest cases, such as "message 3 is gone".
 - The command knows common words that negate or compare, but not every one. Read an unusual phrase in the generated test before you trust it.
 - Links to other folders are skipped, with a note.
 - Files that end in `.scenarios.yml` are reported and not read.

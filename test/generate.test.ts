@@ -57,6 +57,15 @@ test.each([
     'the "Save" button is not shown',
     'theButtonIsNotShown(ctx, "Save")).toBe(true)',
   ],
+  [
+    'in the menu "Main", the link is gone',
+    'inTheMenuTheLinkIsGone(ctx, "Main")).toBe(true)',
+  ],
+  [
+    'the link "Home" is gone after the 10th click',
+    'theLinkIsGoneAfterThe10thClick(ctx, "Home")).toBe(true)',
+  ],
+  ['the link "Home"is gone', 'theLinkIsGone(ctx, "Home")).toBe(true)'],
   ['message "3" is gone', 'messageIsGone(ctx, "3")).toBe(true)'],
   [
     'the list with 3 items has a "Home" link',
@@ -127,11 +136,13 @@ test.each([
     "the list has 3 or more links",
     "the total is between 3 and 5",
     "the total is above 3",
+    "the total is above 3 on the 10th day",
     "the page loads in under 2 seconds",
     "the total is about 3",
     "the list has a maximum of 3 links",
   ].map((phrase) => ({ phrase, reason: "Say the exact value" })),
   { phrase: "message 3 is gone", reason: "put it in quotes" },
+  { phrase: "message 3 is gone on the 10th day", reason: "put it in quotes" },
   { phrase: "the change is minus 5", reason: "lose its sign" },
   { phrase: "the change is negative 5 points", reason: "lose its sign" },
   // These would lose or change something on the way.

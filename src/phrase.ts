@@ -35,6 +35,11 @@ export type Call = {
   values: string[];
   /** The phrase without its values. Two phrases that share a name have to share this. */
   wording: string;
+  /**
+   * The phrase with "" for each text, 0 for each number and 9 for a digit
+   * within a word, to look at the words around the values.
+   */
+  shape: string;
 };
 /** A call in `expect`, with the matcher that checks what it returns. */
 export type Expectation = Call & { matcher: string };
@@ -47,19 +52,27 @@ export function toCall(input: { phrase: string }): Result<Call, PhraseError> {
   const { phrase } = input;
   const words: string[] = [];
   const values: string[] = [];
+  const shape: string[] = [];
   for (const [piece] of phrase.matchAll(/"[^"]*"|[^\s"]+|"/g)) {
     if (piece.length > 1 && piece.startsWith('"')) {
       values.push(JSON.stringify(piece.slice(1, -1)));
+      shape.push('""');
       continue;
     }
     const text = piece.replace(/,$/, "").normalize("NFC");
     if (text === "") continue;
     const number = Number(text);
-    if (String(number) === text && Number.isFinite(number)) values.push(text);
-    else if (WORD.test(text)) words.push(text);
-    // "1e3" and "0x1f" look like words, but someone may mean the number.
-    else if (NUMBERED_WORD.test(text) && Number.isNaN(number)) words.push(text);
-    else
+    if (String(number) === text && Number.isFinite(number)) {
+      values.push(text);
+      shape.push("0");
+    } else if (
+      WORD.test(text) ||
+      // "1e3" and "0x1f" look like words, but someone may mean the number.
+      (NUMBERED_WORD.test(text) && Number.isNaN(number))
+    ) {
+      words.push(text);
+      shape.push(text.replace(/\d/g, "9"));
+    } else
       return refuse(
         `"${phrase}" has ${piece}, which is neither a word nor a plain number such as 1000 or 1.5. Spell it out, or put it in "quotes" to use it as text`,
       );
@@ -77,7 +90,7 @@ export function toCall(input: { phrase: string }): Result<Call, PhraseError> {
     )
     .join("");
   const wording = words.join(" ").replaceAll("’", "'").toLowerCase();
-  return { ok: true, value: { name, values, wording } };
+  return { ok: true, value: { name, values, wording, shape: shape.join(" ") } };
 }
 
 /**
@@ -92,10 +105,9 @@ export function toExpectation(input: {
   const { phrase } = input;
   const call = toCall({ phrase });
   if (!call.ok) return call;
-  const { values } = call.value;
-  if (/^every\s/i.test(phrase))
+  const { values, shape } = call.value;
+  if (/^every /i.test(shape))
     return { ok: true, value: { ...call.value, matcher: "toStrictEqual([])" } };
-  const shape = toShape(phrase);
   const expected = values.at(-1);
   // Text that is followed by words says which thing is meant.
   if (expected === undefined || /"" [^0"]+$/.test(shape))
@@ -128,15 +140,6 @@ export function toExpectation(input: {
       matcher: `toBe(${expected})`,
     },
   };
-}
-
-/** Writes every quoted text as "" and every number as 0, to look at the words. */
-function toShape(phrase: string): string {
-  return phrase
-    .replace(/"[^"]*"/g, '""')
-    .split(/\s+/)
-    .map((piece) => piece.replace(/^-?\d+(?:\.\d+)?,?$/, "0"))
-    .join(" ");
 }
 
 /**
