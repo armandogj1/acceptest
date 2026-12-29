@@ -1,205 +1,179 @@
+// Runs the generated tests, because what matters is when they fail.
 import { expect, test } from "bun:test";
-import { generate } from "../src/generate.ts";
-import type { PhraseError } from "../src/phrase.ts";
-import { planTests } from "../src/plan.ts";
-import type { Result } from "../src/result.ts";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { generateSteps, generateTest } from "../src/generate.ts";
+import { readScenarios, type Scenarios } from "../src/read.ts";
 
-/** The test file for one scenario with this `expect`. */
-function write(phrase: string): Result<string, PhraseError> {
-  const plan = planTests({
-    scenarios: {
-      describe: "a",
-      tests: [{ test: "b", when: ["it starts"], expect: [phrase] }],
-    },
-  });
-  if (!plan.ok) return plan;
-  const code = generate({
-    plan: plan.value,
-    runner: "bun",
-    source: "a.scenarios.yaml",
-    steps: "./a.steps.ts",
-  });
-  return { ok: true, value: code };
+const YAML = `describe: a door
+tests:
+  - test: it opens
+    when: someone pushes it
+    expect:
+      - the door is not "closed"
+      - 1 person can get in
+`;
+const PUSH = `"someone pushes it": (ctx) => { ctx.isOpen = true; }`;
+const OPEN = `'the door is not "closed"': (ctx) => { expect(ctx.isOpen).toBe(true); }`;
+const ENTER = `"1 person can get in": (ctx) => { expect(ctx.isOpen).toBe(true); }`;
+
+function read(source: string): Scenarios {
+  const scenarios = readScenarios({ source });
+  if (!scenarios.ok) throw scenarios.error;
+  return scenarios.value;
 }
 
-test.each([
-  ["the page works", "thePageWorks(ctx)).toBe(true)"],
-  ['the heading is "Home"', 'theHeadingIs(ctx)).toBe("Home")'],
-  ['the list includes "Home"', 'theList(ctx)).toContain("Home")'],
-  ['the packages include "zod"', 'thePackages(ctx)).toContain("zod")'],
-  ["the open ports include 80", "theOpenPorts(ctx)).toContain(80)"],
-  [
-    'the files of "CI" include "a\\b"',
-    'theFilesOf(ctx, "CI")).toContain("a\\\\b")',
-  ],
-  ["the list includes 3 links", "theListIncludesLinks(ctx)).toBe(3)"],
-  ["the folder contains 3 files", "theFolderContainsFiles(ctx)).toBe(3)"],
-  ["the page includes a table", "thePageIncludesATable(ctx)).toBe(true)"],
-  [
-    'the heading is "What it includes"',
-    'theHeadingIs(ctx)).toBe("What it includes")',
-  ],
-  ["the total is 1000", "theTotalIs(ctx)).toBe(1000)"],
-  ["the change is -1.5", "theChangeIs(ctx)).toBe(-1.5)"],
-  ['the clock shows "10:30"', 'theClockShows(ctx)).toBe("10:30")'],
-  ["after 2 clicks, the total is 3", "afterClicksTheTotalIs(ctx, 2)).toBe(3)"],
-  ["the 2nd sign-in's code works", "the2ndSignInsCodeWorks(ctx)).toBe(true)"],
-  ['the page is about "Cats"', 'thePageIsAbout(ctx)).toBe("Cats")'],
-  ["the banner is not shown", "theBannerIsNotShown(ctx)).toBe(true)"],
-  ["the total is above the limit", "theTotalIsAboveTheLimit(ctx)).toBe(true)"],
-  [
-    'every page differs from "Home"',
-    'everyPageDiffersFrom(ctx, "Home")).toStrictEqual([])',
-  ],
-  // Text that is followed by words says which thing is meant.
-  ['the link "Home" is gone', 'theLinkIsGone(ctx, "Home")).toBe(true)'],
-  [
-    'the "Save" button is not shown',
-    'theButtonIsNotShown(ctx, "Save")).toBe(true)',
-  ],
-  [
-    'in the menu "Main", the link is gone',
-    'inTheMenuTheLinkIsGone(ctx, "Main")).toBe(true)',
-  ],
-  [
-    'the link "Home" is gone after the 10th click',
-    'theLinkIsGoneAfterThe10thClick(ctx, "Home")).toBe(true)',
-  ],
-  ['the link "Home"is gone', 'theLinkIsGone(ctx, "Home")).toBe(true)'],
-  ['message "3" is gone', 'messageIsGone(ctx, "3")).toBe(true)'],
-  [
-    'the list with 3 items has a "Home" link',
-    'theListWithItemsHasALink(ctx, 3, "Home")).toBe(true)',
-  ],
-  [
-    'the list includes the "Home" link',
-    'theListIncludesTheLink(ctx, "Home")).toBe(true)',
-  ],
-  [
-    'the page "Home" includes a table',
-    'thePageIncludesATable(ctx, "Home")).toBe(true)',
-  ],
-  [
-    'the menu of "Home" shows 3 links',
-    'theMenuOfShowsLinks(ctx, "Home")).toBe(3)',
-  ],
-  ["every link opens", "everyLinkOpens(ctx)).toStrictEqual([])"],
-  [
-    'every page includes "Home"',
-    'everyPageIncludes(ctx, "Home")).toStrictEqual([])',
-  ],
-])("%s", (phrase, expected) => {
-  const written = write(phrase);
-  const code = written.ok ? written.value : written.error.message;
-  expect(code).toContain(`expect(await ${expected};`);
-  // The function it imports is the one that the test calls.
-  expect(code).toContain(`  ${expected.split("(")[0]},\n`);
+function writeSteps(...steps: string[]): string {
+  return `import { expect } from "bun:test";
+type Context = AsyncDisposable & { isOpen: boolean };
+export async function start(): Promise<Context> {
+  return { isOpen: false, async [Symbol.asyncDispose]() {} };
+}
+export const steps = {
+${steps.join(",\n")}
+} satisfies Record<string, (ctx: Context) => void | Promise<void>>;
+`;
+}
+
+/** Runs and type-checks the generated test with these steps. */
+async function run(input: { yaml: string; steps: string }): Promise<{
+  tests: string;
+  testsPass: boolean;
+  typesPass: boolean;
+}> {
+  // Within the project, so that the types of Bun are found.
+  const folder = await mkdtemp(join(import.meta.dir, "generated-"));
+  try {
+    const code = generateTest({
+      scenarios: read(input.yaml),
+      runner: "bun",
+      source: "a.scenarios.yaml",
+      steps: "./a.steps.ts",
+    });
+    await writeFile(join(folder, "a.scenarios.test.ts"), code);
+    await writeFile(join(folder, "a.steps.ts"), input.steps);
+    await writeFile(
+      join(folder, "tsconfig.json"),
+      '{ "extends": "../../tsconfig.json" }',
+    );
+    const options = { cwd: folder, env: { ...process.env, NO_COLOR: "1" } };
+    const tests = Bun.spawnSync([process.execPath, "test"], options);
+    const types = Bun.spawnSync([process.execPath, "check"], options);
+    return {
+      tests: `${tests.stdout.toString()}${tests.stderr.toString()}`,
+      testsPass: tests.success,
+      typesPass: types.success,
+    };
+  } finally {
+    await rm(folder, { recursive: true });
+  }
+}
+
+test("tests pass when every sentence has a step that holds", async () => {
+  const steps = writeSteps(PUSH, OPEN, ENTER);
+  const result = await run({ yaml: YAML, steps });
+  expect(result.tests).toContain(" 2 pass");
+  expect(result).toMatchObject({ testsPass: true, typesPass: true });
 });
 
-test.each([
-  // These would check the opposite.
-  ...[
-    'the list doesn\'t include "Home"',
-    "the list doesn’t include 80",
-    'the list doesnt include "Home"',
-    'the list does not include "Home"',
-    'the list never includes "Home"',
-    'the list no longer includes "Home"',
-    'the list cannot include "Home"',
-    'the list doesn\'t currently include "Home"',
-    'the list does not yet include "Home"',
-    "the list doesn't include 3 links",
-    'the list includes no "Home"',
-    'none of the pages include "Error"',
-    'no page includes "Error"',
-    'neither page includes "Error"',
-  ].map((phrase) => ({ phrase, reason: "Say what is there instead" })),
-  ...[
-    'the title is not "Home"',
-    "the banner doesn't show 3 messages",
-    "the banner never shows 3 messages",
-    'the title differs from "Home"',
-    'the title is different from the "Home"',
-    'the list lacks "Home"',
-    'the list excludes "Home"',
-    'the page avoids "Home"',
-    'the title stops being "Home"',
-    'the title changed from "Home"',
-    'the title ain\'t "Home"',
-    'the list fails to include "Home"',
-  ].map((phrase) => ({ phrase, reason: "Say what is there instead" })),
-  // These would accept only the value itself.
-  ...[
-    "the total is more than 3",
-    "the page loads in less than 2 seconds",
-    "the list has at least 3 links",
-    "the list has 3 or more links",
-    "the total is between 3 and 5",
-    "the total is above 3",
-    "the total is above 3 on the 10th day",
-    "the page loads in under 2 seconds",
-    "the total is about 3",
-    "the list has a maximum of 3 links",
-  ].map((phrase) => ({ phrase, reason: "Say the exact value" })),
-  { phrase: "message 3 is gone", reason: "put it in quotes" },
-  { phrase: "message 3 is gone on the 10th day", reason: "put it in quotes" },
-  { phrase: "the change is minus 5", reason: "lose its sign" },
-  { phrase: "the change is negative 5 points", reason: "lose its sign" },
-  // These would lose or change something on the way.
-  ...[
-    "the total is 1,000",
-    "the clock shows 10:30",
-    "the score is 2/3",
-    "the change is \u22125",
-    "the id is 12345678901234567891",
-    "the price is 1.50",
-    "the code is 007",
-    "the total is 1e3",
-    "the total is 0x1f",
-    "the date is 2026-12-27",
-    "the total is > 5",
-    "the total is ≠ 5",
-    "the total is 5%",
-    "the total is 3+",
-    "the C# file compiles",
-    "the area is 5 m²",
-    'the title is "Home',
-    'the list includes "Home".',
-  ].map((phrase) => ({ phrase, reason: "neither a word nor a plain number" })),
-  // These would pass when only one of the things matches.
-  ...[
-    'all pages include "Home"',
-    'each page includes "Home"',
-    'both pages include "Home"',
-    'the menu of every page includes "Home"',
-  ].map((phrase) => ({ phrase, reason: 'Start with "every"' })),
-  // These would compare the whole answer with the value, or check nothing.
-  ...[
-    'the list includes "A" and "B"',
-    "the list includes 80 and 443",
-    'the list includes 3 links to "Home"',
-    'the list contains "Home"',
-    'the text includes ""',
-  ].map((phrase) => ({ phrase, reason: "one value at the end" })),
-])("$phrase is refused", ({ phrase, reason }) => {
-  const written = write(phrase);
-  expect(written.ok ? null : written.error.message).toContain(reason);
-});
-
-test("two wordings can't share a function", () => {
-  const plan = planTests({
-    scenarios: {
-      describe: "a",
-      tests: [
-        {
-          test: "b",
-          when: ["2 messages arrive", "3 messages arrive"],
-          expect: ["we're ready now", "The banner is gone", "were ready now"],
-        },
-      ],
-    },
-  });
-  expect(plan.ok ? null : plan.error.message).toContain(
-    '"we\'re ready now" and "were ready now" would both call wereReadyNow()',
+test("each test waits for its steps, and then cleans up", async () => {
+  const steps = writeSteps(
+    `"someone pushes it": async (ctx) => { await Bun.sleep(1); ctx.isOpen = true; }`,
+    OPEN,
+    `"1 person can get in": () => { console.log("last step"); }`,
+  ).replace(
+    "asyncDispose]() {}",
+    `asyncDispose]() { console.log("clean up"); }`,
   );
+  const result = await run({ yaml: YAML, steps });
+  expect(result).toMatchObject({ testsPass: true, typesPass: true });
+  expect(result.tests).toMatch(/last step\s+clean up/);
+});
+
+test("a sentence without a step fails, and is named", async () => {
+  const steps = writeSteps(PUSH, OPEN);
+  const result = await run({ yaml: YAML, steps });
+  expect(result).toMatchObject({ testsPass: false, typesPass: false });
+  expect(result.tests).toContain("1 person can get in");
+});
+
+test("changing a number in a sentence fails until its step is changed", async () => {
+  const steps = writeSteps(PUSH, OPEN, ENTER);
+  const yaml = YAML.replace("1 person", "2 person");
+  const result = await run({ yaml, steps });
+  expect(result).toMatchObject({ testsPass: false, typesPass: false });
+});
+
+test("a step without a sentence fails, and is named", async () => {
+  const steps = writeSteps(PUSH, OPEN, ENTER, `"the door sings": () => {}`);
+  const result = await run({ yaml: YAML, steps });
+  expect(result.testsPass).toBe(false);
+  expect(result.tests).toContain("the door sings");
+});
+
+test("a scenario that checks nothing fails", async () => {
+  const steps = writeSteps(
+    PUSH,
+    `'the door is not "closed"': () => {}`,
+    `"1 person can get in": () => {}`,
+  );
+  expect((await run({ yaml: YAML, steps })).testsPass).toBe(false);
+});
+
+test("a step that returns an answer and doesn't check it is a type error", async () => {
+  const steps = writeSteps(
+    PUSH,
+    OPEN,
+    `"1 person can get in": (ctx) => ctx.isOpen`,
+  );
+  expect((await run({ yaml: YAML, steps })).typesPass).toBe(false);
+});
+
+test("quotes and backslashes in a sentence reach the step unchanged", async () => {
+  const sentences = ['it says "a\\b"', `it's "here"`, "it's gone", '\\" ends'];
+  const yaml = `describe: a "door"
+tests:
+  - test: it "opens"
+    when: someone waits
+    expect:
+${sentences.map((sentence) => `      - says ${sentence}`).join("\n")}
+`;
+  const steps = writeSteps(
+    `"someone waits": () => {}`,
+    ...sentences.map(
+      (sentence) =>
+        `${JSON.stringify(`says ${sentence}`)}: () => { expect(1).toBe(1); }`,
+    ),
+  );
+  const result = await run({ yaml, steps });
+  expect(result).toMatchObject({ testsPass: true, typesPass: true });
+});
+
+test("words that objects already have are ordinary sentences", async () => {
+  const yaml = `describe: a
+tests:
+  - test: b
+    when: toString
+    expect:
+      - it works
+      - __proto__
+`;
+  const works = `"it works": () => { expect(1).toBe(1); }`;
+  const missing = await run({ yaml, steps: writeSteps(works) });
+  expect(missing.testsPass).toBe(false);
+});
+
+test("the first steps file has every sentence once, and all of them fail", async () => {
+  const yaml = YAML.replace("someone pushes it", "1 person can get in");
+  const steps = generateSteps({
+    scenarios: read(yaml),
+    runner: "bun",
+    source: "a.scenarios.yaml",
+  });
+  expect(steps.match(/1 person can get in/g)).toHaveLength(1);
+  const result = await run({ yaml, steps });
+  expect(result).toMatchObject({ testsPass: false, typesPass: true });
+  expect(result.tests).toContain("This step isn't written yet");
+  // Only the test that compares sentences and steps passes.
+  expect(result.tests).toContain(" 1 pass");
 });
