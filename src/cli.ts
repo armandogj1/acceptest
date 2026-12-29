@@ -20,7 +20,7 @@ async function run(input: {
   for (const problem of problems) console.error(problem);
   if (count === 0) console.error(`no *.scenarios.yaml in ${input.folder}`);
   if (count === 0 || problems.length > 0) return false;
-  console.log(`Scenario files checked: ${count}. All fine.`);
+  console.log(`Scenario files: ${count}. Their tests are up to date.`);
   return true;
 }
 

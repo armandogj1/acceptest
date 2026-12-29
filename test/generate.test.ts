@@ -76,6 +76,20 @@ test("tests pass when every sentence has a step that holds", async () => {
   expect(result).toMatchObject({ testsPass: true, typesPass: true });
 });
 
+test("each test waits for its steps, and then cleans up", async () => {
+  const steps = writeSteps(
+    `"someone pushes it": async (ctx) => { await Bun.sleep(1); ctx.isOpen = true; }`,
+    OPEN,
+    `"1 person can get in": () => { console.log("last step"); }`,
+  ).replace(
+    "asyncDispose]() {}",
+    `asyncDispose]() { console.log("clean up"); }`,
+  );
+  const result = await run({ yaml: YAML, steps });
+  expect(result).toMatchObject({ testsPass: true, typesPass: true });
+  expect(result.tests).toMatch(/last step\s+clean up/);
+});
+
 test("a sentence without a step fails, and is named", async () => {
   const steps = writeSteps(PUSH, OPEN);
   const result = await run({ yaml: YAML, steps });

@@ -69,7 +69,7 @@ describe.each(["node", process.execPath])("on %s", (runtime) => {
     const args = [folder.path, "--runner", "vitest"];
     expect(run(...args)).toEqual({
       exitCode: 0,
-      stdout: "Scenario files checked: 1. All fine.\n",
+      stdout: "Scenario files: 1. Their tests are up to date.\n",
       stderr: "",
     });
     const written = join(folder.path, "deep/a.scenarios.test.ts");
