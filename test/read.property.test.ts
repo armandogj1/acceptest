@@ -34,11 +34,11 @@ const plainText = fc
   .array(fc.stringMatching(/^[a-z]{1,8}$/), { minLength: 2, maxLength: 5 })
   .map((words) => words.join(" "));
 
-const phrases = fc.array(plainText, { minLength: 1, maxLength: 3 });
+const sentences = fc.array(plainText, { minLength: 1, maxLength: 3 });
 const scenarios = fc.record({
   describe: plainText,
   tests: fc.uniqueArray(
-    fc.record({ test: plainText, when: phrases, expect: phrases }),
+    fc.record({ test: plainText, when: sentences, expect: sentences }),
     { minLength: 1, maxLength: 3, selector: ({ test }) => test },
   ),
 });
@@ -66,7 +66,7 @@ test("scenarios that were written down are read back", async () => {
   await fc.assert(
     fc.property(scenarios, (written) => {
       function write(key: string, list: string[]): string {
-        const items = list.map((phrase) => `\n      - ${phrase}`);
+        const items = list.map((sentence) => `\n      - ${sentence}`);
         return `    ${key}:${list.length === 1 ? ` ${list[0]}` : items.join("")}\n`;
       }
       const tests = written.tests.map(

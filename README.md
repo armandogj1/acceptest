@@ -14,7 +14,21 @@ tests:
       - the inbox shows 0 messages
 ```
 
-`inbox.scenarios.yaml` becomes `inbox.scenarios.test.ts`. The functions it calls live in `inbox.steps.ts`, which you write. If one is missing, the command names it. The [`example`](example) folder has all three files.
+Each sentence is a placeholder for ordinary test code. You write that code in `inbox.steps.ts`, under the same sentence:
+
+```ts
+export const steps = {
+  "a person closes the inbox": ({ inbox }) => {
+    inbox.close();
+  },
+  "the inbox shows 0 messages": ({ inbox }) => {
+    expect(inbox.messages).toHaveLength(0);
+  },
+  // …
+};
+```
+
+`inbox.scenarios.yaml` becomes `inbox.scenarios.test.ts`, which runs the steps in the order of the sentences. The same YAML always gives the same test. The [`example`](example) folder has all three files.
 
 Nothing of this package runs in your tests, and it has no dependencies.
 
@@ -32,31 +46,22 @@ Install it with `npm install --save-dev acceptest`. It needs Node 22.12 or newer
    "scenarios": "acceptest src --runner vitest"
    ```
 
-2. Run `npm run scenarios` to write the tests. Commit them.
+2. Run `npm run scenarios` to write the tests. When there is no steps file yet, it writes one where every step fails until you write it. Commit both.
 3. In CI, run `npm run scenarios -- --check`. It writes nothing and fails when something is wrong or out of date.
 4. If you use a formatter, tell it to ignore `*.scenarios.test.ts`.
 
 Tests import `./inbox.steps.ts`. If your project imports with `.js` or without an extension, add `--import-extension js` or `--import-extension none`.
 
-## How a phrase becomes code
+## How a sentence finds its code
 
-| In the YAML                              | In the test                                                |
-| ---------------------------------------- | ---------------------------------------------------------- |
-| `when: a human clicks the close button`  | `await aHumanClicksTheCloseButton(ctx)`                    |
-| `when: 2 messages arrive`                | `await messagesArrive(ctx, 2)`                             |
-| `expect: the banner is gone`             | `expect(await theBannerIsGone(ctx)).toBe(true)`            |
-| `expect: the banner shows 5 messages`    | `expect(await theBannerShowsMessages(ctx)).toBe(5)`        |
-| `expect: the list includes "Lint rules"` | `expect(await theList(ctx)).toContain("Lint rules")`       |
-| `expect: every link opens a page`        | `expect(await everyLinkOpensAPage(ctx)).toStrictEqual([])` |
+The words mean nothing to the command. It looks a sentence up, letter for letter, and never reads numbers or names out of it. So any wording works, and there is no grammar to learn.
 
-- Numbers and "quoted text" are values. All other words make up the function's name.
-- Numbers are plain, such as `1000`, `-5` or `1.5`. Put anything else in quotes, as in `the clock shows "10:30"`. Symbols such as `#` or `>` are refused outside quotes, because a function's name can't hold them.
-- In `expect`, the last value is the expected answer. The function only returns what it sees.
-- Quoted text with words after it says which thing is meant. The function receives it and answers yes or no, so `the link "Home" is gone` becomes `expect(await theLinkIsGone(ctx, "Home")).toBe(true)`.
-- When `includes` comes just before the last value, the function returns the whole list or text, and the test looks for the value in it.
-- A phrase with a value is refused when it would test something else, such as `the title is not "Home"`, `the total is more than 3` or `all pages include "Home"`. The message says how to write it. Without a value, the function decides: `the total is above the limit` expects `true`.
-- A phrase that starts with `every` needs a function that returns the exceptions, such as the links that don't open. A failing test then names them. The function should throw when it finds nothing to check, because an empty list passes.
-- `start()` sets up each test. What it returns is passed to every step, and its `Symbol.asyncDispose` or `Symbol.dispose` method runs after the test.
+- A sentence without a step fails, and so does a step without a sentence. If you change "2 messages" to "3 messages", its step has to change too.
+- A scenario fails when none of its steps check anything with `expect`.
+- Two sentences that do nearly the same, such as "2 messages arrive" and "3 messages arrive", are two steps. Let both call one function.
+- `start()` sets up each test. What it returns is passed to every step, and its `Symbol.asyncDispose` or `Symbol.dispose` method runs after the test. It has to have one of them, or return nothing.
+- A steps file that exists is never changed. After adding a sentence, add its step yourself. The test names the ones that are missing.
+- End the steps with `satisfies Record<string, (ctx: Context) => void | Promise<void>>`, as the first steps file does. Then TypeScript knows what `ctx` is.
 
 ## The YAML
 
@@ -64,16 +69,13 @@ Files use the layout shown above: these keys, in this order, with these spaces i
 
 ## Known limits
 
-- "1 message arrives" and "2 messages arrive" are two different functions.
-- "Includes" with a value takes one value, at the end. For two, write two phrases.
-- A number is the expected answer even when it says which thing is meant, as in "message 3 disappears". Put it in quotes there: `message "3" disappears`. The command refuses only the clearest cases, such as "message 3 is gone".
-- The command knows common words that negate or compare, but not every one. Read an unusual phrase in the generated test before you trust it.
+- **Nothing checks that a step does what its sentence says.** `expect(inbox.messages).toHaveLength(5)` under "the inbox shows 0 messages" is accepted. Whoever reviews the steps has to compare the two.
+- An empty step passes when another step of the same scenario checks something.
+- A check that a step doesn't wait for can be missed. Return or `await` every promise.
 - Links to other folders are skipped, with a note.
 - Files that end in `.scenarios.yml` are reported and not read.
-- Only `every` works this way. "All links open" and "each link opens" expect `true`.
-- An `expect` function that always returns `true` still passes. Phrases with a value make that harder.
-- Steps are TypeScript files. An `export` has to start its line, as formatters write it.
-- Tests use `await using`, which needs TypeScript 5.2 or newer, or another tool that understands it.
+- Steps are TypeScript files.
+- Tests use `await using`, and need TypeScript 5.2 or newer, or another tool that understands it.
 - Mocha isn't supported, because it has no `expect` of its own.
 
 ## Working on it

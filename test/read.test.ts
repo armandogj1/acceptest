@@ -5,7 +5,7 @@ function write(text: string): string {
   return `describe: a\ntests:\n  - test: b\n    when: it starts\n    expect: ${text}\n`;
 }
 
-test("one phrase, several phrases, comments and empty lines are read", () => {
+test("one sentence, several sentences, comments and empty lines are read", () => {
   const source = `# About this file
 describe: a shop can't save an order
 
@@ -55,7 +55,7 @@ test.each([
   [write('"Home" is the title'), "line 5: text can't start with \""],
   [write("  it is gone"), "line 5: there is an extra space"],
   [write("true"), "Add a word"],
-  // YAML ends the comment at these, and reads what follows as a phrase.
+  // YAML ends the comment at these, and reads what follows as a sentence.
   ...["\r", "\u0085", "\u2028"].map((end): [string, string] => [
     write(`\n      - it is gone\n      # why${end}      - it is back`),
     "line 7 has an invisible control character",

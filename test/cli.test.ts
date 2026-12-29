@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, test } from "bun:test";
 import {
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   rm,
   symlink,
@@ -19,8 +20,7 @@ tests:
     expect: it is running
 `;
 const STEPS = `export async function start() {}
-export function itStarts() {}
-export function itIsRunning() {}
+export const steps = { "it starts": () => {}, "it is running": () => {} };
 `;
 
 type Folder = AsyncDisposable & { path: string };
@@ -108,17 +108,34 @@ describe.each(["node", process.execPath])("on %s", (runtime) => {
     ).toBe("old");
   });
 
-  test("missing, unused and left over pieces are named", async () => {
+  test("a steps file is written once, and then left alone", async () => {
+    await using folder = await createFolder({ "a.scenarios.yaml": YAML });
+    const steps = join(folder.path, "a.steps.ts");
+    const missing = run(folder.path, "--runner", "bun", "--check");
+    expect(missing.exitCode).toBe(1);
+    expect(missing.stderr).toContain("a.steps.ts is missing");
+    expect(await readdir(folder.path)).toEqual(["a.scenarios.yaml"]);
+
+    const created = run(folder.path, "--runner", "bun");
+    expect(created.exitCode).toBe(0);
+    expect(created.stderr).toBe(
+      `${steps}: created, and its steps are yours to write\n`,
+    );
+    expect(await readFile(steps, "utf8")).toContain('"it is running": () =>');
+
+    await writeFile(steps, STEPS);
+    expect(run(folder.path, "--runner", "bun").stderr).toBe("");
+    expect(await readFile(steps, "utf8")).toBe(STEPS);
+  });
+
+  test("a test without scenarios is named", async () => {
     await using folder = await createFolder({
       "a.scenarios.yaml": YAML,
-      "a.steps.ts": "export function itStops() {}\n",
+      "a.steps.ts": STEPS,
       "gone.scenarios.test.ts": "",
     });
     const { exitCode, stderr } = run(folder.path, "--runner", "bun");
     expect(exitCode).toBe(1);
-    expect(stderr).toContain('"it starts" needs itStarts() in a.steps.ts');
-    expect(stderr).toContain("a.steps.ts needs start()");
-    expect(stderr).toContain("itStops() in a.steps.ts is not used");
     expect(stderr).toContain("gone.scenarios.yaml is gone");
   });
 

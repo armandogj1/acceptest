@@ -6,6 +6,7 @@ import type { Result } from "./result.ts";
 export const USAGE = `Usage: acceptest [folder] --runner <bun|vitest|jest> [options]
 
 Writes name.scenarios.test.ts for every name.scenarios.yaml in the folder.
+Also writes name.steps.ts when there is none, and never changes one that exists.
 
   --runner <name>             the test runner that will run the tests
   --import-extension <name>   how tests import their steps: ts (default), js or none

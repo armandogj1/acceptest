@@ -1,6 +1,6 @@
 import type { Result } from "./result.ts";
 
-/** `when` and `expect` hold one phrase, or several that run in order. */
+/** `when` and `expect` hold one sentence, or several that run in order. */
 export type Test = { test: string; when: string[]; expect: string[] };
 export type Scenarios = { describe: string; tests: Test[] };
 
@@ -23,7 +23,7 @@ export function readScenarios(input: {
     number: index + 1,
     text: text.replace(/[ \t]+$/, ""),
   }));
-  // Some of these end a line in YAML, so they could hide a phrase in a comment.
+  // Some of these end a line in YAML, so they could hide a sentence in a comment.
   const hidden = all.find(({ text }) =>
     /(?!\t)[\p{Cc}\p{Zl}\p{Zp}\ufeff]/u.test(text),
   );
@@ -45,33 +45,33 @@ export function readScenarios(input: {
     if (!test.ok) return test;
     if (tests.some((other) => other.test === test.value))
       return refuse(`two tests named "${test.value}"`);
-    const when = takePhrases({ lines, key: "when" });
+    const when = takeSentences({ lines, key: "when" });
     if (!when.ok) return when;
-    const expect = takePhrases({ lines, key: "expect" });
+    const expect = takeSentences({ lines, key: "expect" });
     if (!expect.ok) return expect;
     tests.push({ test: test.value, when: when.value, expect: expect.value });
   } while (lines.length > 0);
   return { ok: true, value: { describe: describe.value, tests } };
 }
 
-function takePhrases(input: {
+function takeSentences(input: {
   lines: Line[];
   key: string;
 }): Result<string[], LayoutError> {
   const { lines, key } = input;
   if (lines.at(-1)?.text !== `    ${key}:`) {
-    const phrase = takeText({ lines, prefix: `    ${key}: ` });
-    return phrase.ok ? { ok: true, value: [phrase.value] } : phrase;
+    const sentence = takeText({ lines, prefix: `    ${key}: ` });
+    return sentence.ok ? { ok: true, value: [sentence.value] } : sentence;
   }
   lines.pop();
   const prefix = "      - ";
-  const phrases: string[] = [];
+  const sentences: string[] = [];
   do {
-    const phrase = takeText({ lines, prefix });
-    if (!phrase.ok) return phrase;
-    phrases.push(phrase.value);
+    const sentence = takeText({ lines, prefix });
+    if (!sentence.ok) return sentence;
+    sentences.push(sentence.value);
   } while (lines.at(-1)?.text.startsWith(prefix));
-  return { ok: true, value: phrases };
+  return { ok: true, value: sentences };
 }
 
 function takeText(input: {

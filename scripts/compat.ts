@@ -5,12 +5,13 @@ import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { name } from "../package.json";
+import { RUNNERS } from "../src/generate.ts";
 
 const ROOT = join(import.meta.dir, "..");
-const RUNNERS = [
+const COMMANDS = [
   { runner: "vitest", args: ["run"] },
   { runner: "jest", args: [] },
-];
+] as const;
 
 function run(input: { command: string[]; cwd: string }): {
   success: boolean;
@@ -42,7 +43,7 @@ try {
   });
   const cli = join(temporary, "node_modules", name, "dist/cli.js");
 
-  for (const { runner, args } of RUNNERS) {
+  for (const { runner, args } of COMMANDS) {
     const project = join(ROOT, "compat", runner);
     const example = join(project, "example");
     await rm(example, { recursive: true, force: true });
@@ -50,6 +51,10 @@ try {
       recursive: true,
       filter: (path) => !path.endsWith(".test.ts"),
     });
+    // The steps check things themselves, so they import the runner too.
+    const steps = join(example, "inbox.steps.ts");
+    const written = await readFile(steps, "utf8");
+    await writeFile(steps, written.replace(RUNNERS.bun, RUNNERS[runner]));
     runOrThrow({
       command: ["bun", "install", "--frozen-lockfile"],
       cwd: project,

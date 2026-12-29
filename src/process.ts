@@ -1,9 +1,6 @@
 import { basename } from "node:path";
 import { listFiles, readText, writeText, type DiskError } from "./disk.ts";
-import { findExports, type HiddenExportsError } from "./exports.ts";
-import { generate, type Runner } from "./generate.ts";
-import type { PhraseError } from "./phrase.ts";
-import { planTests, type Plan } from "./plan.ts";
+import { generateSteps, generateTest, type Runner } from "./generate.ts";
 import { readScenarios, type LayoutError } from "./read.ts";
 import type { Result } from "./result.ts";
 
@@ -26,6 +23,8 @@ export type Report = {
   problems: string[];
   /** Folders that were left out, because they are links. */
   linkedFolders: string[];
+  /** Steps files that didn't exist yet. Their steps still have to be written. */
+  createdSteps: string[];
 };
 
 /** Handles every scenario file in a folder. */
@@ -39,10 +38,16 @@ export async function processFolder(input: {
   const { files, linkedFolders } = listed.value;
   const yamlPaths = files.filter((path) => path.endsWith(YAML_SUFFIX));
   const problems: string[] = [];
+  const createdSteps: string[] = [];
   for (const path of yamlPaths) {
-    const found = await processFile({ path, options });
-    const messages = found.ok ? found.value : [found.error.message];
-    problems.push(...messages.map((message) => `${path}: ${message}`));
+    const processed = await processFile({ path, options });
+    if (!processed.ok) {
+      problems.push(`${path}: ${processed.error.message}`);
+      continue;
+    }
+    const { outdated, created } = processed.value;
+    problems.push(...outdated.map((message) => `${path}: ${message}`));
+    if (created !== null) createdSteps.push(created);
   }
   for (const path of files) {
     if (path.endsWith(SHORT_YAML_SUFFIX))
@@ -58,75 +63,70 @@ export async function processFolder(input: {
   }
   return {
     ok: true,
-    value: { count: yamlPaths.length, problems, linkedFolders },
+    value: { count: yamlPaths.length, problems, linkedFolders, createdSteps },
   };
 }
 
 /**
- * Writes the test, or compares it with `isCheck`. The test is written even when
- * the steps don't match it yet, and the list says what is left to do.
+ * Writes the test, and the steps file when there is none. With `isCheck` it
+ * writes nothing and says what is out of date. It never changes a steps file.
+ * Whether the steps match the sentences is checked by the test itself.
  */
 async function processFile(input: {
   path: string;
   options: Options;
 }): Promise<
-  Result<string[], DiskError | LayoutError | PhraseError | HiddenExportsError>
+  Result<
+    { outdated: string[]; created: string | null },
+    DiskError | LayoutError
+  >
 > {
   const { path, options } = input;
   const base = path.slice(0, -YAML_SUFFIX.length);
   const testPath = `${base}${TEST_SUFFIX}`;
-
-  const source = await readText({ path });
-  if (!source.ok) return source;
-  const scenarios = readScenarios({ source: source.value ?? "" });
-  if (!scenarios.ok) return scenarios;
-  const plan = planTests({ scenarios: scenarios.value });
-  if (!plan.ok) return plan;
-
   const stepsPath = `${base}.steps.ts`;
-  const steps = await readText({ path: stepsPath });
-  if (!steps.ok) return steps;
-  const exports = findExports({ code: steps.value ?? "" });
-  if (!exports.ok) return exports;
-  const problems = compareSteps({
-    plan: plan.value,
-    exports: exports.value,
-    file: basename(stepsPath),
-  });
 
-  const code = generate({
-    plan: plan.value,
+  const text = await readText({ path });
+  if (!text.ok) return text;
+  const read = readScenarios({ source: text.value ?? "" });
+  if (!read.ok) return read;
+  const scenarios = read.value;
+  const source = basename(path);
+  const code = generateTest({
+    scenarios,
     runner: options.runner,
-    source: basename(path),
+    source,
     steps: `./${basename(base)}.steps${options.importExtension}`,
   });
-  const current = await readText({ path: testPath });
-  if (!current.ok) return current;
-  // Git can check files out with Windows line endings.
-  if (current.value?.replaceAll("\r\n", "\n") === code)
-    return { ok: true, value: problems };
-  if (options.isCheck) {
-    const outdated = `${basename(testPath)} is not what this file generates`;
-    return { ok: true, value: [...problems, outdated] };
-  }
-  const written = await writeText({ path: testPath, text: code });
-  return written.ok ? { ok: true, value: problems } : written;
-}
 
-function compareSteps(input: {
-  plan: Plan;
-  exports: string[];
-  /** The name of the steps file. */
-  file: string;
-}): string[] {
-  const { plan, exports, file } = input;
-  const missing = [...plan.steps]
-    .filter(([name]) => !exports.includes(name))
-    .map(([name, phrase]) => `"${phrase}" needs ${name}() in ${file}`);
-  if (!exports.includes("start"))
-    missing.push(`${file} needs start(), which sets up each test`);
-  const unused = exports
-    .filter((name) => name !== "start" && !plan.steps.has(name))
-    .map((name) => `${name}() in ${file} is not used by any phrase`);
-  return [...missing, ...unused];
+  const test = await readText({ path: testPath });
+  if (!test.ok) return test;
+  const steps = await readText({ path: stepsPath });
+  if (!steps.ok) return steps;
+  // Git can check files out with Windows line endings.
+  const isCurrent = test.value?.replaceAll("\r\n", "\n") === code;
+  const hasSteps = steps.value !== null;
+
+  if (options.isCheck) {
+    const outdated: string[] = [];
+    if (!isCurrent)
+      outdated.push(`${basename(testPath)} is not what this file generates`);
+    if (!hasSteps) outdated.push(`${basename(stepsPath)} is missing`);
+    return { ok: true, value: { outdated, created: null } };
+  }
+  if (!isCurrent) {
+    const written = await writeText({ path: testPath, text: code });
+    if (!written.ok) return written;
+  }
+  if (!hasSteps) {
+    const written = await writeText({
+      path: stepsPath,
+      text: generateSteps({ scenarios, runner: options.runner, source }),
+    });
+    if (!written.ok) return written;
+  }
+  return {
+    ok: true,
+    value: { outdated: [], created: hasSteps ? null : stepsPath },
+  };
 }
